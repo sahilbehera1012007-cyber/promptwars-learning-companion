@@ -5,7 +5,7 @@ Interactive Binary Search tutor. The original PromptWars challenge remains the d
 ## Architecture & Flow
 - **Stack**: Next.js (App Router, TypeScript), React, and Vercel-compatible API routes (`/api/run`, `/api/turn`, `/api/practice`).
 - **Practice library**: Search and filter original Binary Search exercises by topic and difficulty; view a problem and a separate example before starting. Guided practice uses deterministic, server-computed traces (not AI grading): each comparison asks for bounds, mid, value and direction, with two hints and a worked solution after a third mistake or an explicit reveal. Absent targets require a final low > high decision. Starting another exercise invalidates the old run. Device-local completion is saved only after a fully completed trace, without an account; clearing browser data removes it. This is a learning library, not a code execution sandbox. The catalogue's metadata supports more topics, but only Binary Search is implemented.
-- **Challenge AI Assessment & Server-Owned Templates**: Server-side REST call to Google Gemini (`gemini-2.5-flash` by default) assesses the learner's attempt and identifies the learning gap using a strict JSON schema (`verdict`, `gap`, `recommendedAction`, `evidence`, `nextStep`). During an active run, all clarification, hint, and redirect messages are rendered from vetted, server-owned templates (`src/lib/tutor-templates.ts`) — raw model text is never displayed during an active run, and model verdicts cannot trigger early reveal before Turn 3.
+- **Challenge AI Assessment & Server-Owned Templates**: Server-side REST call to Google Gemini (`gemini-3.5-flash-lite` by default) assesses the learner's attempt and identifies the learning gap using a strict JSON schema (`verdict`, `gap`, `recommendedAction`, `evidence`, `nextStep`). During an active run, all clarification, hint, and redirect messages are rendered from vetted, server-owned templates (`src/lib/tutor-templates.ts`) — raw model text is never displayed during an active run, and model verdicts cannot trigger early reveal before Turn 3.
 - **Authoritative Shared State & Privacy**:
   - Cookie `pw_sid` stores only a compact, HMAC-SHA256 signed opaque `runId`.
   - Runs use a **fixed 30-minute expiry from creation** (`RUN_TTL_SECONDS = 1800`), preserved across updates and retries.
@@ -18,7 +18,7 @@ Interactive Binary Search tutor. The original PromptWars challenge remains the d
 ## Environment Variables
 Copy `.env.example` to `.env.local`:
 - `GEMINI_API_KEY` — Google AI Studio free-tier API key (server-side only; unverified live in offline review).
-- `GEMINI_MODEL` — Optional, defaults to `gemini-2.5-flash`.
+- `GEMINI_MODEL` — Optional, defaults to `gemini-3.5-flash-lite`.
 - `UPSTASH_REDIS_REST_URL` — Required in production (Upstash Redis free tier REST URL; also accepts `KV_REST_API_URL`).
 - `UPSTASH_REDIS_REST_TOKEN` — Required in production (Upstash Redis free tier REST token; also accepts `KV_REST_API_TOKEN`).
 - `SESSION_SECRET` — Required in production (dedicated secret, at least 16 characters, no `GEMINI_API_KEY` fallback).
@@ -50,5 +50,5 @@ npm run build
 
 ## Deployment Blockers / Free-Tier Limitations
 - **Production Credentials Required**: Deploying to Vercel without `UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN` (or `KV_REST_API_URL` + `KV_REST_API_TOKEN`) and a dedicated `SESSION_SECRET` returns `503` on `/api/run` and `/api/turn`.
-- **Live Service Checks**: A production smoke test confirmed that session state survived a reload and that starting a new run reset the session. Gemini assessment showed the labelled rule-based fallback; the cause is not yet known. Signed-out access and Redis reset/concurrency edge cases still need independent verification. Automated tests use deterministic mocks.
+- **Live Service Checks**: A production smoke test confirmed that session state survived a reload and that starting a new run reset the session. Verify Gemini against the configured live API; on provider failure, the app uses a labelled rule-based fallback and logs only a sanitized category. Automated tests use mocks. Redis reset and concurrency edge cases still need independent verification.
 - **Publication**: A GitHub repository or event submission is separate from deployment and must be explicitly approved before publishing.

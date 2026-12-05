@@ -1,4 +1,4 @@
-import { callGeminiTutor, type TutorProvider } from './ai-tutor';
+import { callGeminiTutor, providerFailureCategory, type TutorProvider } from './ai-tutor';
 import { WORKED_SOLUTION } from './concept-card';
 import { collectLearningEvidence, emptyLearningEvidence, runFallbackTutor } from './fallback-tutor';
 import { classifyInputDeterministically } from './input-classifier';
@@ -268,7 +268,8 @@ export async function processTurn(
       allowClarification,
       remainingHints,
     });
-  } catch {
+  } catch (error) {
+    console.warn('Tutor provider fallback:', providerFailureCategory(error));
     turnFallbackUsed = true;
     aiAssessment = runFallbackTutor(
       currentState,

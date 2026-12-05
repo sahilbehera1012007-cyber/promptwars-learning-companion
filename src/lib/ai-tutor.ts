@@ -149,55 +149,83 @@ ${learnerInput.slice(0, 2000)}
   return { systemInstruction, userContent };
 }
 
+type ProviderFailure = 'missing_key' | 'timeout' | 'network' | 'invalid_response' | 'empty_response' | 'invalid_json' | 'invalid_assessment' | `http_${number}`;
+
+class TutorProviderError extends Error {
+  constructor(readonly reason: ProviderFailure) {
+    super('Tutor provider request failed');
+  }
+}
+
+// Only fixed categories and HTTP status codes are logged; never include the
+// provider body, key, prompt, learner text, URL, or arbitrary exception text.
+export function providerFailureCategory(error: unknown): string {
+  return error instanceof TutorProviderError ? error.reason : 'unknown';
+}
+
 export const callGeminiTutor: TutorProvider = async (req) => {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
-    throw new Error('GEMINI_API_KEY is not configured');
+    throw new TutorProviderError('missing_key');
   }
 
-  const model = process.env.GEMINI_MODEL?.trim() || 'gemini-2.5-flash';
+  const model = process.env.GEMINI_MODEL?.trim() || 'gemini-3.5-flash-lite';
   const { systemInstruction, userContent } = buildTutorPrompt(req);
 
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
     model
-  )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  )}:generateContent`;
 
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    signal: AbortSignal.timeout(12000),
-    body: JSON.stringify({
-      system_instruction: { parts: [{ text: systemInstruction }] },
-      contents: [{ role: 'user', parts: [{ text: userContent }] }],
-      generationConfig: {
-        temperature: 0.1,
-        maxOutputTokens: 350,
-        responseMimeType: 'application/json',
-        responseSchema: RESPONSE_SCHEMA,
-      },
-    }),
-  });
-
-  if (!res.ok) {
-    const errText = await res.text().catch(() => '');
-    throw new Error(`Gemini API error ${res.status}: ${errText.slice(0, 200)}`);
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+      signal: AbortSignal.timeout(12000),
+      body: JSON.stringify({
+        system_instruction: { parts: [{ text: systemInstruction }] },
+        contents: [{ role: 'user', parts: [{ text: userContent }] }],
+        generationConfig: {
+          maxOutputTokens: 1024,
+          responseMimeType: 'application/json',
+          responseSchema: RESPONSE_SCHEMA,
+        },
+      }),
+    });
+  } catch (error) {
+    throw new TutorProviderError(
+      error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')
+        ? 'timeout' : 'network'
+    );
   }
 
-  const data = (await res.json()) as {
-    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-  };
+  if (!res.ok) {
+    // Response bodies can contain sensitive information; do not read or log them.
+    throw new TutorProviderError(`http_${res.status}`);
+  }
 
-  const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
+  let data: { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
+  try {
+    data = await res.json();
+  } catch {
+    throw new TutorProviderError('invalid_response');
+  }
+
+  const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
   if (!text) {
-    throw new Error('Gemini API returned empty candidate text');
+    throw new TutorProviderError('empty_response');
   }
 
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
   } catch {
-    throw new Error('Gemini API returned non-JSON text');
+    throw new TutorProviderError('invalid_json');
   }
 
-  return validateModelAssessment(parsed);
+  try {
+    return validateModelAssessment(parsed);
+  } catch {
+    throw new TutorProviderError('invalid_assessment');
+  }
 };
